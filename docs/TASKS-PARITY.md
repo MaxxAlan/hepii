@@ -76,8 +76,32 @@ Làm:
 Acceptance: build + test xanh; phần convert data-URL→DIB tách hàm, unit test được
 (không cần window thật).
 
+## T16 — ChatGPT web automation kiểu ext LMS (2 click, không API)
+
+Tham chiếu READ-ONLY: `D:\software\do-not-touch\lms\` (ext "LMS FPT Quiz Auto"):
+- `content-chatgpt.js` — findComposer (17 selector), send button `#composer-submit-button`,
+  paste→enable→click→đợi stream xong→đọc responseText
+- `background.js` — bridge: hỏi GPT từ trang khác, chọn tab sẵn sàng, ping retry
+
+Mục tiêu: hepii có flow **2 click** — chụp câu hỏi → gửi chatgpt.com web → nhận
+đáp án về hiển thị. Không API, không tên miền khác.
+
+Làm:
+- Command `quiz_ask_chatgpt(prompt)` → eval JS trong webview "chatgpt" (Tauri
+  `Webview::eval`): port logic composer/send/wait-stream/scrape từ content-chatgpt.js
+  (selector, timeout, honest error). Đọc file ext để port — KHÔNG sửa ext.
+- Screenshot path: ảnh → clipboard (đã có T15) → focus composer qua eval → paste →
+  gửi; text path: set text qua execCommand/InputEvent (ProseMirror cần event đúng)
+- Fallback: eval bị chặn origin ⇒ dùng đường clipboard+SendInput sẵn có, báo rõ
+- UI tối giản trong panel Quiz: nút "Hỏi GPT (web)" + ô đáp án; bấm 2 lần là xong
+  (1: chụp/đính kèm, 2: hỏi). Không làm thêm UI phức tạp.
+Acceptance: build + test xanh; unit test được phần build-JS/parse-response; đường
+live trả lỗi thật (timeout/not-logged-in/no-composer), không fake.
+
 ## Thứ tự
 
 T7 ∥ T8 → T9 ∥ T10 (T10 phụ thuộc T7; T9 phụ thuộc T8) → T11
 T12 → T13 (độc lập T7–T11, song song được)
 T14, T15 — độc lập; làm sau T7–T10 để không tranh file commands.rs/runtime.rs/ui
+T16 — độc lập, sau T15 (dùng clipboard_image + chatgpt_open_focus sẵn có);
+     cùng file ui/app.js với T10 ⇒ chờ T10 xong
