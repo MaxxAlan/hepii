@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi">
+<html lang="vi" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,18 +7,44 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="titlebar" data-tauri-drag-region>
-    <span class="brand">Hepi</span>
-    <span class="version" id="version">v0.0.1</span>
-    <span class="spacer"></span>
-    <span class="pill" id="admin-pill">đang kiểm tra…</span>
-    <button class="ghost" id="btn-min" title="Thu nhỏ">&#8211;</button>
-    <button class="ghost" id="btn-close" title="Đóng">&#10005;</button>
-  </div>
+  <!-- ===== HEADER (LEGACY-UI §2.1 / G-04): 46px drag + nút tròn 28px + dropdown ==== -->
+  <header class="header" data-tauri-drag-region>
+    <span class="brand" data-tauri-drag-region>Hepi</span>
+    <span class="version" id="version" data-tauri-drag-region>v0.0.1</span>
+    <span class="spacer" data-tauri-drag-region></span>
+    <span class="pill" id="admin-pill" data-tauri-drag-region>đang kiểm tra…</span>
+
+    <div class="dropdown-container">
+      <button class="control-btn" id="btn-dropdown" title="Menu" aria-haspopup="true" aria-expanded="false">&#8942;</button>
+      <div class="dropdown-menu" id="dropdown-menu" hidden>
+        <button class="dropdown-item" id="mi-theme">Giao diện: Tối</button>
+        <button class="dropdown-item" id="mi-help">Bảng phím tắt (F1)</button>
+        <!-- G-04: dropdown → /profile — trang profile không có trong rebuild (G-06) -->
+        <button class="dropdown-item danger" id="mi-profile" disabled
+                title="Không hỗ trợ — trang /profile chưa có trong bản rebuild">Hồ sơ…</button>
+        <!-- G-05: hide_to_tray/show_from_tray registered nhưng E_UNSUPPORTED (T9 #35/#51) -->
+        <button class="dropdown-item" id="mi-tray" disabled
+                title="hide_to_tray: E_UNSUPPORTED — bản rebuild chưa có tray">Ẩn vào tray</button>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="control-btn" id="btn-min" title="Thu nhỏ">&#8211;</button>
+      <button class="control-btn" id="btn-close" title="Đóng (legacy: close → tray; hide_to_tray E_UNSUPPORTED nên dùng window API)">&#10005;</button>
+    </div>
+  </header>
+
+  <!-- ===== TAB BAR (LEGACY-UI §2.2 / G-02): pill + indicator trượt ========== -->
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Nhóm chức năng">
+    <span class="active-indicator" id="tab-indicator" aria-hidden="true"></span>
+    <button class="tab active" role="tab" data-tab="panel-quiz" aria-selected="true">Quiz</button>
+    <button class="tab" role="tab" data-tab="panel-private" aria-selected="false">Private</button>
+    <button class="tab" role="tab" data-tab="panel-status" aria-selected="false">Status</button>
+  </nav>
 
   <main>
-    <!-- ============ PANEL 1: QUIZ ============ -->
-    <section class="panel" id="panel-quiz">
+    <!-- ============ TAB 1: QUIZ ============ -->
+    <section class="tab-content active" id="panel-quiz" role="tabpanel">
       <header class="panel-head">
         <h1><span class="num">1</span> Quiz</h1>
         <span class="panel-sub">Gemini API + ChatGPT web</span>
@@ -39,7 +65,6 @@
         </label>
         <div class="row wrap">
           <button class="primary" id="btn-ask">Hỏi Gemini</button>
-          <button class="ghost" id="btn-capture">Chụp màn hình</button>
           <button class="ghost" id="btn-send-chatgpt">Gửi lên ChatGPT</button>
           <button class="ghost" id="btn-clear-quiz">Xoá hội thoại</button>
         </div>
@@ -53,6 +78,83 @@
         </div>
       </div>
 
+      <!-- G-08 region: legacy là CỬA SỔ RIÊNG (hepi-native-region-selector).
+           show_region_selector/show_persistent_overlay = E_UNSUPPORTED (T9 #54/#52)
+           → nút có mặt như legacy nhưng disabled + tag trung thực. -->
+      <div class="block">
+        <div class="block-head">
+          <h2>Vùng chụp màn hình</h2>
+        </div>
+        <div class="row wrap">
+          <button class="primary" id="btn-capture">Chụp màn hình (DOM picker)</button>
+          <button class="unsupported" id="btn-region-native" disabled
+                  title="show_region_selector: E_UNSUPPORTED trong bản rebuild (T9 #54)">
+            Chọn vùng (cửa sổ riêng)<span class="unsup-tag">không hỗ trợ</span>
+          </button>
+          <button class="unsupported" id="btn-persistent-overlay" disabled
+                  title="show_persistent_overlay/hide_persistent_overlay: E_UNSUPPORTED (T9 #52/#33)">
+            Giữ vùng (overlay)<span class="unsup-tag">không hỗ trợ</span>
+          </button>
+        </div>
+        <p class="muted small">Legacy: <code>show_region_selector</code> → <code>capture_persistent_region</code>.
+          Bản rebuild chụp bằng picker trong trang qua <code>capture_preview</code>.</p>
+      </div>
+
+      <!-- G-09/G-11: overlay đáp án quiz + chọn số câu — T9 #53/#34/#41 E_UNSUPPORTED -->
+      <div class="block">
+        <div class="block-head">
+          <h2>Overlay đáp án quiz</h2>
+        </div>
+        <div class="row wrap">
+          <button class="unsupported" id="btn-quiz-overlay-show" disabled
+                  title="show_quiz_answer_overlay: E_UNSUPPORTED (T9 #53)">
+            Hiện overlay<span class="unsup-tag">không hỗ trợ</span>
+          </button>
+          <button class="unsupported" id="btn-quiz-overlay-hide" disabled
+                  title="hide_quiz_answer_overlay: E_UNSUPPORTED (T9 #34)">
+            Ẩn overlay<span class="unsup-tag">không hỗ trợ</span>
+          </button>
+          <button class="unsupported" id="btn-question-select" disabled
+                  title="select_question_number: E_UNSUPPORTED (T9 #41)">
+            Chọn số câu<span class="unsup-tag">không hỗ trợ</span>
+          </button>
+        </div>
+        <p class="muted small">Legacy có cửa sổ overlay riêng (opacity/fontSize/duration/customPosition);
+          bản rebuild chưa có code overlay (T9 §4).</p>
+      </div>
+
+      <!-- G-07/G-12/G-13: AI response window, text grabber, typing -->
+      <div class="block">
+        <div class="block-head">
+          <h2>Trả lời &amp; gõ phím</h2>
+        </div>
+        <div class="row wrap">
+          <button class="unsupported" id="btn-ai-response" disabled
+                  title="open_ai_response_window chưa được đăng ký trong runtime.rs">
+            Cửa sổ trả lời AI<span class="unsup-tag">chưa có lệnh</span>
+          </button>
+          <button class="unsupported" id="btn-text-grabber" disabled
+                  title="start/stop_text_grabber chưa được đăng ký trong runtime.rs">
+            Text grabber<span class="unsup-tag">chưa có lệnh</span>
+          </button>
+          <button class="unsupported" id="btn-typing" disabled
+                  title="start_typing_text: E_UNSUPPORTED (T9 #66)">
+            Gõ phím (typing)<span class="unsup-tag">không hỗ trợ</span>
+          </button>
+          <button class="unsupported" id="btn-audio" disabled
+                  title="start_system_audio_capture: engine trả E_UNSUPPORTED (T9 #64)">
+            Thu âm hệ thống<span class="unsup-tag">không hỗ trợ</span>
+          </button>
+          <button class="unsupported" id="btn-mic" disabled
+                  title="check_microphone_permission_status/reset_media_permission chưa được đăng ký">
+            Quyền microphone<span class="unsup-tag">chưa có lệnh</span>
+          </button>
+        </div>
+        <p class="muted small">Event <code>text-captured</code> / <code>system-audio-chunk</code> chưa có nguồn phát
+          trong rebuild → không lắng nghe.</p>
+      </div>
+
+      <!-- G-10: ChatGPT web panel — CỐ Ý KHÁC (không có trong 85 lệnh legacy) -->
       <div class="block">
         <div class="block-head">
           <h2>ChatGPT web</h2>
@@ -63,14 +165,23 @@
           <button class="ghost" id="btn-close-chatgpt">Đóng</button>
           <button class="ghost" id="btn-refresh-chatgpt">Kiểm tra đăng nhập</button>
         </div>
+        <!-- T16: 2 click — (1) Chụp màn hình ở block trên, (2) Hỏi GPT (web) -->
+        <div class="row wrap">
+          <button class="primary" id="btn-ask-gpt-web">Hỏi GPT (web)</button>
+        </div>
+        <p class="muted small" id="ask-gpt-status">
+          Câu hỏi lấy từ ô "Câu hỏi" ở block Gemini; để trống thì dùng ảnh chụp
+          gần nhất. Đáp án hiện trong hội thoại Quiz — hỏi thật chatgpt.com,
+          không API, có thể chờ tới ~135 giây.
+        </p>
         <p class="muted small" id="chatgpt-note">
           Cửa sổ ChatGPT mở trong app. Đăng nhập một lần, phiên được giữ.
         </p>
       </div>
     </section>
 
-    <!-- ============ PANEL 2: PRIVATE ============ -->
-    <section class="panel" id="panel-private">
+    <!-- ============ TAB 2: PRIVATE ============ -->
+    <section class="tab-content" id="panel-private" role="tabpanel" hidden>
       <header class="panel-head">
         <h1><span class="num">2</span> Private</h1>
         <span class="panel-sub">Chống SEB, dọn log, đổi màn hình</span>
@@ -86,6 +197,35 @@
         </dl>
       </div>
 
+      <!-- §3.8: monitor theo từng cơ chế — start/stop/get_*_monitor_status (T9 #16–23) -->
+      <div class="block">
+        <div class="block-head">
+          <h2>Monitor theo cơ chế</h2>
+        </div>
+        <div class="toggles" id="monitors"></div>
+      </div>
+
+      <!-- §3.8/§3.9: bảo vệ cửa sổ + click-through + ghost (G-14/G-19) -->
+      <div class="block">
+        <div class="block-head">
+          <h2>Bảo vệ cửa sổ</h2>
+        </div>
+        <div class="row wrap">
+          <button class="ghost" id="btn-topmost" title="set_topmost_keeper_enabled (tsv r48)">Topmost keeper: <b>—</b></button>
+          <button class="ghost" id="btn-taskswitch" title="hide_from_task_switcher (tsv r32)">Ẩn Alt+Tab: <b>—</b></button>
+          <button class="ghost" id="btn-virthidden" title="set_window_virtually_hidden (tsv r50)">Ẩn ảo cửa sổ: <b>—</b></button>
+        </div>
+        <div class="row wrap">
+          <button class="ghost" id="btn-click-through" title="toggle_click_through (tsv r80)">Bấm xuyên qua: <b>—</b></button>
+          <button class="unsupported" id="btn-ghost" disabled
+                  title="toggle_ghost_mode_with_shortcuts: E_UNSUPPORTED (T9 #81)">
+            Ghost mode<span class="unsup-tag">không hỗ trợ</span>
+          </button>
+        </div>
+        <p class="muted small" id="ct-note">Bật bấm xuyên qua thì chuột không trúng cửa sổ — tắt bằng
+          Ctrl+Alt+Q (thoát khẩn) nếu lỡ bật.</p>
+      </div>
+
       <div class="block">
         <div class="block-head">
           <h2>Thao tác nhanh</h2>
@@ -99,10 +239,38 @@
         </div>
         <pre class="out" id="private-out"></pre>
       </div>
+
+      <!-- G-10: launcher (đa số lệnh launcher_* chưa đăng ký — chỉ rebuild/scopes) -->
+      <div class="block">
+        <div class="block-head">
+          <h2>Launcher (Ctrl+Space)</h2>
+        </div>
+        <div class="row wrap">
+          <button class="ghost" id="btn-launcher-rebuild">Dựng lại mục launcher</button>
+          <button class="unsupported" id="btn-launcher-toggle" disabled
+                  title="launcher_toggle/launcher_hide/launcher_get_status chưa được đăng ký">
+            Mở/đóng launcher<span class="unsup-tag">chưa có lệnh</span>
+          </button>
+        </div>
+        <dl class="kv"><dt>Scopes</dt><dd id="launcher-scopes" class="wrapv">—</dd></dl>
+      </div>
+
+      <!-- G-25: sidekick (is_sidekick_installed chưa đăng ký) -->
+      <div class="block">
+        <div class="block-head">
+          <h2>Sidekick</h2>
+        </div>
+        <label class="toggle">
+          <span>Tạm dừng hotkey khi sidekick hoạt động</span>
+          <input type="checkbox" id="chk-sidekick" />
+        </label>
+        <p class="muted small"><code>set_sidekick_active</code> có thật; <code>is_sidekick_installed</code>/
+          <code>restore_sidekick</code> chưa đăng ký.</p>
+      </div>
     </section>
 
-    <!-- ============ PANEL 3: STATUS ============ -->
-    <section class="panel" id="panel-status">
+    <!-- ============ TAB 3: STATUS ============ -->
+    <section class="tab-content" id="panel-status" role="tabpanel" hidden>
       <header class="panel-head">
         <h1><span class="num">3</span> Status</h1>
         <span class="panel-sub">AI, SEB, engine</span>
@@ -136,6 +304,54 @@
         </dl>
       </div>
 
+      <!-- G-20: program detection (get/set_program_detection_state, tsv r24/r46) -->
+      <div class="block">
+        <div class="block-head">
+          <h2>Nhận diện chương trình</h2>
+        </div>
+        <dl class="kv">
+          <dt>Đang hoạt động</dt><dd id="pd-active">—</dd>
+          <dt>Chương trình</dt><dd id="pd-program">—</dd>
+          <dt>Đã phát hiện</dt><dd id="pd-programs" class="wrapv">—</dd>
+        </dl>
+      </div>
+
+      <!-- G-15: hotkey editor (get_rust_shortcuts = {} trung thực, T9 #27) -->
+      <div class="block">
+        <div class="block-head">
+          <h2>Phím tắt toàn cục</h2>
+        </div>
+        <div id="hotkey-list" class="hotkey-list"><p class="muted empty">Đang đọc…</p></div>
+        <div class="row wrap">
+          <button class="unsupported" id="btn-hotkey-save" disabled
+                  title="update_global_shortcuts: E_UNSUPPORTED (T9 #83) — rebuild không rebind accelerator">
+            Lưu phím tắt<span class="unsup-tag">không hỗ trợ</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- G-27: apply_app_identity / reset_app_identity (tsv r1) -->
+      <div class="block">
+        <div class="block-head">
+          <h2>App identity / About</h2>
+        </div>
+        <label class="field">
+          <span>Tên profile (name)</span>
+          <input type="text" id="id-name" placeholder="Tên profile nhận diện" />
+        </label>
+        <label class="field">
+          <span>Tệp nguồn (source)</span>
+          <input type="text" id="id-source" placeholder="Đường dẫn tệp visual (để trống = bỏ)" />
+        </label>
+        <div class="row wrap">
+          <button class="ghost" id="btn-id-apply">Áp dụng nhận diện</button>
+          <button class="ghost" id="btn-id-reset">Đặt lại</button>
+        </div>
+        <dl class="kv">
+          <dt>Trạng thái</dt><dd id="id-state">—</dd>
+        </dl>
+      </div>
+
       <div class="block">
         <div class="block-head">
           <h2>Engine</h2>
@@ -145,6 +361,9 @@
           <dt>Tiến trình sống</dt><dd id="st-live">—</dd>
           <dt>Route</dt><dd id="st-routes">—</dd>
         </dl>
+        <div class="row wrap">
+          <button class="ghost" id="btn-restart-admin">Chạy lại bằng Admin</button>
+        </div>
         <pre class="out" id="status-out"></pre>
       </div>
 
@@ -161,15 +380,91 @@
           <button class="primary" id="btn-install-update">Cài bản mới</button>
         </div>
       </div>
+
+      <!-- G-06/G-16/G-17/G-18: trang + lệnh chưa có trong rebuild — nói thật -->
+      <div class="block">
+        <div class="block-head">
+          <h2>Chưa có trong bản rebuild</h2>
+        </div>
+        <p class="muted small" id="notes-rebuild">
+          History hội thoại/quiz (G-16), Diagnostics crash report (G-17), Entitlement 9 mã
+          <code>ENTITLEMENT_*</code> (G-18), trang Login/Onboarding/Language (G-06) — chưa có lệnh
+          tương ứng trong <code>runtime.rs</code>.
+        </p>
+      </div>
     </section>
   </main>
+
+  <!-- ===== STATUS BAR (LEGACY-UI §2.3 / G-21): kbd hints ==================== -->
+  <footer class="status">
+    <span class="shortcuts">
+      <span class="shortcut-label">Phím tắt</span>
+      <kbd>F1</kbd><span class="shortcut-item-text">Bảng phím tắt</span>
+      <kbd>Ctrl+Tab</kbd><span class="shortcut-item-text">Chuyển tab</span>
+      <kbd>Ctrl+Enter</kbd><span class="shortcut-item-text">Hỏi</span>
+      <kbd>Ctrl+Alt+Q</kbd><span class="shortcut-item-text">Thoát khẩn</span>
+    </span>
+    <span class="status-right" id="st-ctx">—</span>
+  </footer>
+
+  <!-- ===== HELP PANEL (LEGACY-UI §2.4 / G-01): 350px, blur, slideIn ======== -->
+  <aside class="help-panel" id="help-panel" aria-label="Bảng phím tắt">
+    <div class="panel-header">
+      <h3>Bảng phím tắt</h3>
+      <button class="ghost tiny toggle-shortcut" id="btn-help-toggle" title="F1">F1</button>
+    </div>
+    <div class="panel-content">
+      <div class="context-hint" id="context-hint">Chương trình đang chạy: —</div>
+
+      <div class="shortcut-category">
+        <h4>Chung</h4>
+        <div class="shortcut-item"><span>Hiện/ẩn bảng phím tắt</span><kbd>F1</kbd></div>
+        <div class="shortcut-item"><span>Chuyển tab</span><kbd>Ctrl+Tab</kbd></div>
+        <div class="shortcut-item"><span>Hỏi Gemini</span><kbd>Ctrl+Enter</kbd></div>
+        <div class="shortcut-item"><span>Thoát khẩn</span><kbd>Ctrl+Alt+Q</kbd></div>
+      </div>
+
+      <div class="shortcut-category">
+        <h4>Không hỗ trợ trong bản rebuild</h4>
+        <div class="shortcut-item"><span>Chọn vùng (cửa sổ riêng)</span><kbd class="off">Ctrl+E</kbd></div>
+        <div class="shortcut-item"><span>Giữ phím chụp</span><kbd class="off">F3</kbd></div>
+        <div class="shortcut-item"><span>Text capture</span><kbd class="off">Ctrl+Shift+C</kbd></div>
+        <div class="shortcut-item"><span>Hover capture</span><kbd class="off">F4</kbd></div>
+        <div class="shortcut-item"><span>Launcher</span><kbd class="off">Ctrl+Space</kbd></div>
+        <div class="shortcut-item"><span>Gõ phím</span><kbd class="off">Ctrl+Shift+V</kbd></div>
+        <div class="shortcut-item"><span>Ghost mode</span><kbd class="off">—</kbd></div>
+      </div>
+
+      <!-- G-03: guidance panel — toggle_guidance_panel chưa đăng ký -->
+      <div class="shortcut-category">
+        <h4>Gợi ý chụp (guidance)</h4>
+        <div class="shortcut-item">
+          <span>Panel gợi ý chụp vùng</span>
+          <button class="unsupported tiny" id="btn-guidance" disabled
+                  title="toggle_guidance_panel/get_guidance_panel_visible chưa được đăng ký">
+            bật/tắt<span class="unsup-tag">chưa có lệnh</span>
+          </button>
+        </div>
+        <div class="shortcut-item">
+          <span>Đồng bộ overlay phím tắt</span>
+          <button class="unsupported tiny" id="btn-sync-overlay" disabled
+                  title="sync_help_overlay chưa được đăng ký">
+            sync<span class="unsup-tag">chưa có lệnh</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Toast kiểu sonner (§4.2) — plain JS, không thêm dependency -->
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <!-- Overlay chọn vùng chụp: kéo chuột để chọn, thả để chụp -->
+  <div class="picker" id="picker" hidden>
+    <div class="picker-hint">Kéo để chọn vùng · Esc để huỷ</div>
+    <div class="picker-rect" id="picker-rect"></div>
+  </div>
 
   <script src="app.js"></script>
 </body>
 </html>
-
-<!-- Overlay chọn vùng chụp: kéo chuột để chọn, thả để chụp -->
-<div class="picker" id="picker" hidden>
-  <div class="picker-hint">Kéo để chọn vùng · Esc để huỷ</div>
-  <div class="picker-rect" id="picker-rect"></div>
-</div>
