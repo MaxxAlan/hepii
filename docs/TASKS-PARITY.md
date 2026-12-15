@@ -98,6 +98,23 @@ Làm:
 Acceptance: build + test xanh; unit test được phần build-JS/parse-response; đường
 live trả lỗi thật (timeout/not-logged-in/no-composer), không fake.
 
+## T17 — Phân tích ext LMS (không code)
+
+→ `docs/EXT-MECHANISM.md`: flow end-to-end, DOM contract với trang LMS, cách ghi
+đáp án, OCR path, bridge ChatGPT, parse đáp án, và phương án portable cho desktop app.
+
+## T18 — App flow hepii (sau T17)
+
+Spec người dùng (đã chốt):
+1. **Mở app** → verify phiên chatgpt.com (cookie webview) → chưa đăng nhập ⇒ hiện
+   cửa sổ đăng nhập trong app → lưu phiên; check lại mỗi lần mở + mỗi 30'
+2. **Ẩn mặc định** — app chạy nền; widget floating always-on-top, ẩn taskbar/alt-tab;
+   **F11** mở/ẩn widget (kiểu ext `#lms-panel`); **`--config`** mở panel cài đầy đủ
+3. **Nút "Giải"**: export toàn bộ đề → giải qua chatgpt.com web (không API) →
+   gán đáp án chính xác **cơ chế như ext** (per T17)
+4. **Export đề** (full/JSON/text) lưu mặc định `C:\Users\HoangManh\Downloads`
+5. Môi trường: SVA đăng nhập bằng Google được; SEB không thoát Chrome
+
 ## Thứ tự
 
 T7 ∥ T8 → T9 ∥ T10 (T10 phụ thuộc T7; T9 phụ thuộc T8) → T11
