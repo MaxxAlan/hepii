@@ -60,6 +60,9 @@ pub fn boot() -> Res<()> {
     };
 
     let settings_for_monitor = Arc::clone(&app_state.settings);
+    // T9 (#2) — autostart theo settings đã lưu: áp mỗi boot (§5.1 #3), settings
+    // là nguồn sự thật — không phán đoán trạng thái registry.
+    let autostart_at_boot = cfg.launch_at_startup;
 
     tauri::Builder::default()
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -178,6 +181,7 @@ pub fn boot() -> Res<()> {
             commands::capture_rect,
             commands::capture_preview,
             commands::chatgpt_send_screenshot,
+            commands::quiz_ask_chatgpt,
             commands::quiz_ask_image,
             commands::screen_size,
         ])
@@ -189,6 +193,20 @@ pub fn boot() -> Res<()> {
             //     cửa sổ của tiến trình lạ — guard dùng chung cả hai target.
             let guard_handle = app.handle().clone();
             crate::window_guard::install(&guard_handle);
+            // 6c. T9 (#2) — đồng bộ autostart với settings đã lưu (§5.1 #3):
+            //     settings là nguồn sự thật; fail ⇒ một dòng log trung thực,
+            //     không báo thành công.
+            {
+                use tauri_plugin_autostart::ManagerExt;
+                let synced = if autostart_at_boot {
+                    handle.autolaunch().enable()
+                } else {
+                    handle.autolaunch().disable()
+                };
+                if synced.is_err() {
+                    log::line("Autostart", "boot sync with settings failed");
+                }
+            }
             // 7. monitor — pass Arc for live config updates
             std::thread::spawn(move || monitor_loop(handle, settings_for_monitor, session));
             Ok(())

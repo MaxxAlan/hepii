@@ -3,6 +3,7 @@
 
 mod commands;
 mod companion;
+mod gpt_web;
 #[allow(dead_code)]
 mod pipe;
 mod runtime;

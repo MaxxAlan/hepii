@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::{Emitter, Manager, State};
 use windows::Win32::Foundation::HWND;
 
+use crate::gpt_web;
 use crate::AppState;
 
 fn ok<T: serde::Serialize>(v: T) -> Result<T, String> {
@@ -823,7 +824,7 @@ fn identity_args(
     let mut nm = name.unwrap_or_default();
     let mut ver = version.unwrap_or_default();
     if let Some(serde_json::Value::Object(r)) = request {
-        let mut pick = |cur: &mut String, k: &str| {
+        let pick = |cur: &mut String, k: &str| {
             if cur.is_empty() {
                 if let Some(v) = r.get(k).and_then(|v| v.as_str()) {
                     *cur = v.to_string();
@@ -1179,6 +1180,91 @@ pub fn chatgpt_send_screenshot(
             clipboard_image::paste_when_focused(HWND(hwnd as _)).map_err(|e| e.code().to_string())
         },
     )
+}
+
+// ---- T16: hỏi ChatGPT web (quiz_ask_chatgpt) ---------------------------------
+
+/// Eval JS vào webview "chatgpt" và **đọc kết quả** — không fire-and-forget:
+/// `eval_with_callback` có kênh trả về (Rust nhận JSON của giá trị biểu thức).
+/// Webview chết/không trả về trong [`gpt_web::EVAL_TIMEOUT_MS`] ⇒ lỗi
+/// `eval_unavailable` trung thực — command này KHÔNG tự fallback âm thầm, UI
+/// tự chọn đường clipboard+SendInput (T15) nếu muốn.
+fn gpt_eval(app: &tauri::AppHandle, js: &str) -> Result<String, String> {
+    let win = app
+        .get_webview_window("chatgpt")
+        .ok_or_else(|| "E_NO_TARGET".to_string())?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    win.eval_with_callback(js.to_string(), move |s| {
+        let _ = tx.send(s);
+    })
+    .map_err(|e| format!("{} ({e})", gpt_web::EVAL_UNAVAILABLE))?;
+    rx.recv_timeout(std::time::Duration::from_millis(gpt_web::EVAL_TIMEOUT_MS))
+        .map_err(|_| format!("{} (no callback)", gpt_web::EVAL_UNAVAILABLE))
+}
+
+/// Thân `quiz_ask_chatgpt` — mọi side effect qua closure của [`gpt_web::ask_body`]
+/// (test được bằng fake eval, không cần cửa sổ ChatGPT thật).
+fn quiz_ask_chatgpt_blocking(
+    app: tauri::AppHandle,
+    prompt: String,
+    use_last_capture: Option<bool>,
+) -> Result<String, String> {
+    // Ảnh (LAST_CAPTURE, T15) khi prompt rỗng; `useLastCapture=false` chặn
+    // chủ động. Prompt rỗng + chặn ảnh ⇒ `no_prompt` (JS không bao giờ fake).
+    let want_image = prompt.trim().is_empty() && use_last_capture.unwrap_or(true);
+    let mode = if want_image {
+        gpt_web::AskMode::Image
+    } else {
+        gpt_web::AskMode::Text
+    };
+    let cached = LAST_CAPTURE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    let input = gpt_web::AskInput {
+        mode,
+        prompt: &prompt,
+        capture: cached.as_deref(),
+    };
+    gpt_web::ask_body(
+        &input,
+        || chatgpt_open_focus(&app),
+        |u| clipboard_image::png_data_url_to_dib(u).map_err(|e| e.code().to_string()),
+        |dib| clipboard_image::set_dib_on_clipboard(dib).map_err(|e| e.code().to_string()),
+        |hwnd| {
+            clipboard_image::paste_when_focused(HWND(hwnd as _)).map_err(|e| e.code().to_string())
+        },
+        |js| gpt_eval(&app, js),
+        |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+    )
+}
+
+/// Hỏi ChatGPT web (T16 — chatgpt.com thuần, không API, không tên miền khác):
+/// mở/focus cửa sổ "chatgpt" ([`chatgpt_open_focus`]) → inject payload tự soạn
+/// (tìm composer 16 selector → dán prompt qua `InputEvent`/`execCommand` → chờ
+/// nut Send enable → click → đợi stream xong → scrape text) → poll rendezvous
+/// `window.__hepiiAsk` tới khi xong (≤ ~135 s). Prompt rỗng + `useLastCapture`
+/// ⇒ đường ảnh: ảnh LAST_CAPTURE → clipboard (T15) → focus composer → `Ctrl+V`
+/// → submit + đợi trả lời.
+///
+/// Trả về text câu trả lời; lỗi nói thật (`not_logged_in`, `no_composer`,
+/// `timeout`, `send_failed`, `paste_failed`, `busy`, `no_capture`,
+/// `eval_unavailable — dùng clipboard path`, …) — không fake kết quả.
+///
+/// Chạy qua `spawn_blocking`: vòng poll + `recv_timeout` của eval không được
+/// chặn event loop chính (eval cần main thread bơm message ⇒ blocking trên
+/// main sẽ self-deadlock), và UI chính không được đóng băng ~135 s.
+#[tauri::command]
+pub async fn quiz_ask_chatgpt(
+    app: tauri::AppHandle,
+    prompt: String,
+    use_last_capture: Option<bool>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        quiz_ask_chatgpt_blocking(app, prompt, use_last_capture)
+    })
+    .await
+    .map_err(|e| format!("task_failed: {e}"))?
 }
 
 // ---- Updater ------------------------------------------------------------------
@@ -1941,5 +2027,512 @@ mod tests {
             |_| panic!("paste must not run on bad image"),
         );
         assert_eq!(v3, serde_json::json!({ "ok": false, "reason": "E_STATE" }));
+    }
+
+    // ==== T9 — PARTIAL #68-#72/#75: stop phải DỪNG thật ========================
+
+    /// MonitorCell: start/stop/generation — vòng lặp sống theo thế hệ, stop
+    /// làm `alive(gen)` false ngay, start sau stop sinh thế hệ mới; start×2
+    /// không sinh vòng thứ hai (R4).
+    #[test]
+    fn monitor_cell_generation_stops_loop() {
+        let m = MonitorCell::new();
+        assert!(!m.running(), "new cell starts stopped");
+
+        let g1 = m.start().expect("first start must yield a generation");
+        assert!(m.running());
+        assert!(m.alive(g1), "running cell must be alive for its generation");
+
+        // R4: start×2 ≡ ×1 — không thế hệ mới, không vòng thứ hai.
+        assert_eq!(m.start(), None, "second start must be a no-op (R4)");
+        assert_eq!(m.generation(), g1, "idempotent start must not bump generation");
+
+        // Stop thật: cờ tắt + vòng thế hệ g1 không còn sống (đây là thứ
+        // stop_* trước đây không làm được — PARITY #68/#70/#71/#75).
+        assert!(m.stop(), "running → stopped returns true");
+        assert!(!m.running());
+        assert!(!m.alive(g1), "stopped cell must kill its loop generation");
+        assert!(!m.stop(), "stop when already stopped = no-op, false (R4)");
+
+        // Start sau stop ⇒ thế hệ mới — vòng cũ (g1) đã chết, không trùng.
+        let g2 = m.start().expect("restart must yield a new generation");
+        assert_ne!(g2, g1, "restart must be a new generation");
+        assert!(m.alive(g2));
+        assert!(!m.alive(g1), "old generation must stay dead after restart");
+        m.stop();
+    }
+
+    /// #68/#70/#71 — ba monitor engine: stop thật dừng vòng lặp (generation
+    /// quan sát được), start/stop idempotent; + proof thread thoát thật cho
+    /// `engine_monitor_loop` (join trả về = vòng lặp đã đọc stop và thoát).
+    /// Settings `envTarget=sva` ⇒ vòng skip reconcile (guard design §3 #11),
+    /// không đụng engine thật trong test.
+    #[test]
+    fn engine_monitors_honor_stop() {
+        let _lock = lock_disk();
+        let _g = AppdataGuard::new("t9_engine_mon");
+        write_settings(r#"{"envTarget":"sva"}"#);
+
+        // #71 log-filter: start → stop → restart, quan sát generation.
+        start_log_filter_monitor().expect("start");
+        let g1 = LOG_FILTER_MONITOR.generation();
+        assert!(LOG_FILTER_MONITOR.running());
+        start_log_filter_monitor().expect("start x2");
+        assert_eq!(LOG_FILTER_MONITOR.generation(), g1, "R4: start x2 = x1");
+        stop_log_filter_monitor();
+        assert!(!LOG_FILTER_MONITOR.running(), "stop_log_filter must stop (#71)");
+        assert!(
+            !LOG_FILTER_MONITOR.alive(g1),
+            "loop generation must observe stop (#71)"
+        );
+        start_log_filter_monitor().expect("restart");
+        assert_ne!(
+            LOG_FILTER_MONITOR.generation(),
+            g1,
+            "restart must spawn a new generation"
+        );
+        stop_log_filter_monitor();
+
+        // #68 clipboard — spawn THẬT vòng lặp, stop, join: thread thoát bằng
+        // chứng (nếu stop không hoạt động, join treo ⇒ test fail).
+        let gc = CLIPBOARD_MONITOR.start().expect("clipboard start");
+        let h = std::thread::spawn(move || {
+            engine_monitor_loop(&CLIPBOARD_MONITOR, gc, hepi_core::clipboard_bypass::apply_now)
+        });
+        CLIPBOARD_MONITOR.stop();
+        assert!(!CLIPBOARD_MONITOR.alive(gc), "stop must kill clipboard loop (#68)");
+        h.join().expect("clipboard loop must exit after stop (#68)");
+
+        // #70 lockscreen — cờ + thế hệ (vòng dùng chung engine_monitor_loop
+        // đã chứng minh thoát ở trên).
+        start_lockscreen_bypass_monitor().expect("start");
+        let gl = LOCKSCREEN_MONITOR.generation();
+        stop_lockscreen_bypass_monitor();
+        assert!(!LOCKSCREEN_MONITOR.running(), "stop_lockscreen must stop (#70)");
+        assert!(!LOCKSCREEN_MONITOR.alive(gl), "lockscreen generation observes stop (#70)");
+        start_lockscreen_bypass_monitor().expect("restart");
+        assert_ne!(LOCKSCREEN_MONITOR.generation(), gl);
+        stop_lockscreen_bypass_monitor();
+
+        // R4: stop khi chưa start = no-op, không lỗi.
+        assert!(!LOG_FILTER_MONITOR.running());
+        stop_log_filter_monitor();
+        stop_clipboard_bypass_monitor();
+        stop_lockscreen_bypass_monitor();
+    }
+
+    /// #75 — WDA monitor: stop thật (generation), `processNames` được nhận và
+    /// lưu (#67); vòng lặp thật thoát sau stop (join bằng chứng).
+    #[test]
+    fn wda_monitor_stops_and_honors_process_names() {
+        let _lock = lock_disk();
+        let _g = AppdataGuard::new("t9_wda");
+        write_settings(r#"{"envTarget":"sva"}"#);
+
+        wda_monitor_stop();
+        let g0 = WDA_MONITOR.generation();
+        assert!(!WDA_MONITOR.running());
+
+        // #67: nhận processNames — lưu làm override cho mọi chu kỳ.
+        let g1 = wda_monitor_start(Some(vec!["not_running_xyz.exe".into()]))
+            .expect("first start must yield a generation");
+        assert_ne!(g1, g0);
+        assert_eq!(
+            *WDA_PROCESS_NAMES.lock().unwrap_or_else(|p| p.into_inner()),
+            Some(vec!["not_running_xyz.exe".to_string()]),
+            "processNames from #67 must be stored"
+        );
+        // R4 idempotent: start×2 không sinh vòng thứ hai — nhưng danh sách
+        // mới vẫn được ghi (legacy restart với tên khác phải có hiệu lực).
+        assert_eq!(
+            wda_monitor_start(Some(vec!["other_xyz.exe".into()])),
+            None,
+            "second start must be a no-op (R4)"
+        );
+        assert_eq!(
+            *WDA_PROCESS_NAMES.lock().unwrap_or_else(|p| p.into_inner()),
+            Some(vec!["other_xyz.exe".to_string()])
+        );
+
+        // Spawn vòng thật với thế hệ g1 → stop → join: thread thoát thật
+        // (trước đây vòng start không đọc cờ nào — không bao giờ thoát).
+        let arc = std::sync::Arc::new(std::sync::Mutex::new(Settings::load_or_default(None)));
+        let h = std::thread::spawn({
+            let arc = std::sync::Arc::clone(&arc);
+            move || wda_monitor_loop(arc, g1)
+        });
+        wda_monitor_stop();
+        assert!(!WDA_MONITOR.alive(g1), "stop must kill WDA loop generation (#75)");
+        h.join().expect("WDA loop must exit after stop (#75)");
+
+        // Restart không danh sách ⇒ quay về fallback settings.selected_programs.
+        let g2 = wda_monitor_start(None).expect("restart");
+        assert_ne!(g2, g1, "restart must be a new generation");
+        assert_eq!(
+            *WDA_PROCESS_NAMES.lock().unwrap_or_else(|p| p.into_inner()),
+            None,
+            "None ⇒ loop falls back to settings.selected_programs (old form)"
+        );
+        wda_monitor_stop();
+        assert!(!WDA_MONITOR.running());
+    }
+
+    /// #58/#69 + #61/#72 — kiosk & patch-enforcement: mặc định chạy (vòng
+    /// always-on trong runtime.rs), stop TẮT cờ mà vòng đọc, start bật lại
+    /// với generation mới; stop_kiosk giữ nguyên rollback_all như cũ.
+    #[test]
+    fn kiosk_and_patch_monitor_toggle_real_flags() {
+        let _lock = lock_disk();
+
+        // #58/#61: đang chạy từ boot (started()).
+        assert!(kiosk_monitor_running(), "kiosk monitor runs from boot (#58)");
+        assert!(patch_enforcement_monitor_running(), "enforcement runs from boot (#61)");
+        let gk = KIOSK_MONITOR.generation();
+        let gp = PATCH_ENFORCEMENT_MONITOR.generation();
+
+        // #69: stop thật — runtime.rs ngưng companion/desktop-switch.
+        stop_kiosk_monitor();
+        assert!(!kiosk_monitor_running(), "stop_kiosk must stop (#69)");
+        stop_kiosk_monitor(); // idempotent, không lỗi
+        assert!(!kiosk_monitor_running());
+
+        // #72: stop thật — runtime.rs ngưng áp patch ở chu kỳ kế tiếp.
+        stop_patch_enforcement_monitor();
+        assert!(!patch_enforcement_monitor_running(), "stop_patch must stop (#72)");
+        stop_patch_enforcement_monitor();
+
+        // Start lại — không sinh vòng nào (runtime loop đã chạy), chỉ bật cờ;
+        // generation vẫn tăng để quan sát được thay đổi trạng thái.
+        start_kiosk_monitor().expect("restart kiosk");
+        assert!(kiosk_monitor_running());
+        assert_ne!(KIOSK_MONITOR.generation(), gk, "restart must bump generation");
+        start_patch_enforcement_monitor().expect("restart patch");
+        assert!(patch_enforcement_monitor_running());
+        assert_ne!(
+            PATCH_ENFORCEMENT_MONITOR.generation(),
+            gp,
+            "restart must bump generation"
+        );
+        // start×2 ≡ ×1 (R4).
+        start_kiosk_monitor().expect("start x2");
+        assert_eq!(KIOSK_MONITOR.generation(), gk + 1, "R4: start x2 must not bump again");
+    }
+
+    // ==== T9 — param legacy: destination / processNames / request ==============
+
+    /// #40 — `destination` được HONOR: truyền đích thì dọn đúng đích đó;
+    /// đích không tồn tại ⇒ E_NO_TARGET (không báo dọn thành công khi không
+    /// dọn gì — R5); không truyền ⇒ đường alias cũ (kiểm ở test khác).
+    #[test]
+    fn scan_and_clean_honors_destination_param() {
+        let _lock = lock_disk();
+        let _g = AppdataGuard::new("t9_dest");
+        write_settings(r#"{"envTarget":"seb"}"#);
+
+        let dir = std::env::temp_dir().join(format!("hepi_t9_dest_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dest dir");
+        let file = dir.join("client.log");
+        std::fs::write(&file, "hello\nClipboard bypass engaged\nbye\n").expect("write log");
+
+        // Dọn đúng thư mục truyền vào: 1 file đổi nội dung (marker biến mất).
+        let dest = dir.to_string_lossy().to_string();
+        assert_eq!(scan_and_clean_seb_logs(Some(dest.clone())), Ok(1));
+        let content = std::fs::read_to_string(&file).expect("read cleaned");
+        assert!(content.contains("hello"), "non-marker lines survive");
+        assert!(!content.contains("Clipboard"), "marker line must be gone");
+        // File sạch lần hai ⇒ không còn gì để đổi — không lỗi, không làm bộ.
+        assert_eq!(scan_and_clean_seb_logs(Some(dest.clone())), Ok(0));
+
+        // Đích không tồn tại ⇒ E_NO_TARGET.
+        let missing = dir.join("nope").to_string_lossy().to_string();
+        assert_eq!(
+            scan_and_clean_seb_logs(Some(missing)),
+            Err("E_NO_TARGET".to_string())
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #28 — `destination` echo trong status: `logDir` trỏ đúng đích mà
+    /// `scan_and_clean_seb_logs` sẽ dọn; không truyền ⇒ null + alias đồng
+    /// nhất với tên trung tính.
+    #[test]
+    fn log_cleaner_status_honors_destination_param() {
+        let _lock = lock_disk();
+        let _g = AppdataGuard::new("t9_dest_status");
+        write_settings(r#"{"envTarget":"seb"}"#);
+
+        let d = "C:\\temp\\some_log_dir".to_string();
+        let with = get_seb_log_cleaner_status(Some(d.clone()));
+        assert_eq!(with["destination"], serde_json::json!(d), "destination echoed (#28)");
+        assert_eq!(with["logDir"], serde_json::json!(d), "logDir follows destination (#28)");
+        assert_eq!(with["target"], serde_json::json!("seb"));
+        assert!(with.get("running").is_some());
+        assert!(with.get("intervalMs").is_some());
+
+        // Không truyền ⇒ null, giống hệt tên trung tính (alias #28).
+        let without = get_seb_log_cleaner_status(None);
+        assert_eq!(without["destination"], serde_json::Value::Null);
+        assert_eq!(without, get_env_log_cleaner_status(), "alias with no param");
+
+        // Khoảng trắng ⇒ coi như không truyền (không nhận "giả").
+        let blank = get_seb_log_cleaner_status(Some("   ".to_string()));
+        assert_eq!(blank, without, "blank destination = no destination");
+    }
+
+    /// #1 — hai form tham số legacy `{request:{...}}` và phẳng
+    /// `source,name,version` phải cho kết quả giống hệt nhau; form phẳng có
+    /// giá trị thì thắng, thiếu mới lấy từ request.
+    #[test]
+    fn identity_args_request_and_flat_forms_equal() {
+        let req = serde_json::json!({
+            "source": "vis.bin",
+            "name": "win11",
+            "version": "9.9.9"
+        });
+
+        // Form request ≡ form phẳng.
+        let via_request = identity_args(Some(&req), None, None, None);
+        let via_flat = identity_args(
+            None,
+            Some("vis.bin".to_string()),
+            Some("win11".to_string()),
+            Some("9.9.9".to_string()),
+        );
+        assert_eq!(via_request, via_flat, "two legacy forms must be equal");
+
+        // Form phẳng có giá trị ⇒ thắng; khoá trống ⇒ lấy từ request.
+        let mixed = identity_args(Some(&req), Some("flat.bin".to_string()), None, None);
+        assert_eq!(mixed.0, "flat.bin", "flat value wins");
+        assert_eq!(mixed.1, "win11", "empty field falls back to request");
+        assert_eq!(mixed.2, "9.9.9", "empty field falls back to request");
+
+        // Không có gì ⇒ rỗng — không bịa giá trị (R5).
+        assert_eq!(
+            identity_args(None, None, None, None),
+            (String::new(), String::new(), String::new())
+        );
+    }
+
+    // ==== T9 — settings-backed setters (#2/#45) + trạng thái ====================
+
+    /// #2 — lifecycle merge chỉ đụng đúng hai khoá quan sát được
+    /// (`launchAtStartup`, `keepRunningInTray`), top-level thắng khoá trong
+    /// `settings`; mọi khoá khác nguyên vẹn.
+    #[test]
+    fn lifecycle_merge_touches_only_two_fields() {
+        let base = Settings::load_or_default(None);
+        let before = serde_json::to_value(&base).expect("serialize base");
+
+        let merged = lifecycle_merge(
+            base.clone(),
+            LifecyclePatch {
+                launch_at_startup: Some(true),
+                keep_running_in_tray: Some(false),
+            },
+            None,
+        );
+        assert_eq!(merged.launch_at_startup, true, "launchAtStartup applied (#2)");
+        assert_eq!(merged.keep_running_in_tray, false, "keepRunningInTray applied (#2)");
+
+        // Đúng hai khoá đổi giá trị — không khoá nào khác bị đụng tới.
+        let after = serde_json::to_value(&merged).expect("serialize merged");
+        let b = before.as_object().expect("settings object");
+        let a = after.as_object().expect("settings object");
+        let diff: Vec<&String> = b
+            .keys()
+            .filter(|k| b.get(*k) != a.get(*k))
+            .chain(a.keys().filter(|k| !b.contains_key(*k)))
+            .collect();
+        assert_eq!(diff.len(), 2, "exactly two lifecycle keys may change: {diff:?}");
+        for k in &diff {
+            assert!(
+                *k == "launchAtStartup" || *k == "keepRunningInTray",
+                "unexpected changed key: {k}"
+            );
+        }
+
+        // Top-level keepRunningInTray thắng khoá trong settings object.
+        let top = lifecycle_merge(
+            base.clone(),
+            LifecyclePatch {
+                launch_at_startup: None,
+                keep_running_in_tray: Some(false),
+            },
+            Some(true),
+        );
+        assert_eq!(top.keep_running_in_tray, true, "top-level tray wins (#2)");
+
+        // Không patch ⇒ giữ nguyên.
+        let none = lifecycle_merge(base.clone(), LifecyclePatch::default(), None);
+        assert_eq!(
+            serde_json::to_value(&none).unwrap(),
+            before,
+            "empty patch must be identity"
+        );
+
+        // #45 — chỉ seb_desktop_switch đổi, còn lại nguyên vẹn.
+        let k = kiosk_allow_merge(base.clone(), true);
+        assert_eq!(k.seb_desktop_switch, true, "#45 setter flips the flag");
+        assert_eq!(k.launch_at_startup, base.launch_at_startup, "unrelated field untouched");
+        assert_eq!(
+            serde_json::to_value(&k).unwrap()["envTarget"],
+            before["envTarget"],
+            "unrelated field untouched"
+        );
+        assert_eq!(content_protection_merge(base.clone(), true).content_protection, true);
+    }
+
+    /// #24/#46 — set → get roundtrip; state luôn phản ánh giá trị đã ghi.
+    #[test]
+    fn program_detection_state_roundtrip() {
+        let v = set_program_detection_state(true, Some("SafeExamBrowser.exe".to_string()));
+        assert_eq!(v["active"], serde_json::json!(true));
+        assert_eq!(v["program"], serde_json::json!("SafeExamBrowser.exe"));
+        assert_eq!(get_program_detection_state(), v, "get must read what set wrote (#24)");
+
+        let v2 = set_program_detection_state(false, None);
+        assert_eq!(v2["active"], serde_json::json!(false));
+        assert_eq!(v2["program"], serde_json::Value::Null);
+        assert_eq!(get_program_detection_state(), v2);
+    }
+
+    // ==== T9 — trung thực E_UNSUPPORTED (#3/#7/.../#64/#66/#81/#83) ============
+
+    /// Lệnh không có năng lực tương ứng ⇒ `E_UNSUPPORTED` thật, không bịa
+    /// trạng thái (R5); #64 bind vào `audio::start()` thật (hôm nay trả
+    /// E_UNSUPPORTED — IPC chuyển thẳng mã); #27 trả accelerator map RỖNG
+    /// trung thực (rebuild không đăng ký accelerator nào).
+    #[test]
+    fn unsupported_commands_report_honest_error() {
+        let u = || Err("E_UNSUPPORTED".to_string());
+        // #3/#7/#54 — persistent region / region selector.
+        assert_eq!(capture_persistent_region(), u(), "#3");
+        assert_eq!(close_region_selector(), u(), "#7");
+        assert_eq!(show_region_selector(), u(), "#54");
+        // #33/#51/#52 — overlay + tray không tồn tại trong rebuild.
+        assert_eq!(hide_persistent_overlay(), u(), "#33");
+        assert_eq!(show_persistent_overlay(), u(), "#52");
+        assert_eq!(hide_to_tray(), u(), "#35");
+        assert_eq!(show_from_tray(), u(), "#51");
+        // #57/#66/#83 — capture theo phím / typing / rebind shortcut.
+        assert_eq!(start_key_hold_capture(), u(), "#57");
+        assert_eq!(start_typing_text(), u(), "#66");
+        assert_eq!(update_global_shortcuts(), u(), "#83");
+        // #81 — ghost qua shortcut.
+        assert_eq!(toggle_ghost_mode_with_shortcuts(), u(), "#81");
+        // Lệnh có tham số legacy: vẫn nhận, cùng lỗi trung thực.
+        assert_eq!(set_ghost_input_mode(Some(true)), u(), "#44");
+        assert_eq!(hide_quiz_answer_overlay(Some(true)), u(), "#34");
+        assert_eq!(select_question_number(Some(3)), u(), "#41");
+        assert_eq!(
+            show_quiz_answer_overlay(Some("A".into()), None, None, None, None, None),
+            u(),
+            "#53"
+        );
+        assert_eq!(
+            start_quiz_answer_overlay_reposition(Some("A".into()), None, None, None),
+            u(),
+            "#62"
+        );
+        assert_eq!(get_quiz_answer_overlay_state(), u(), "#25");
+        assert_eq!(get_quiz_answer_overlay_window_position(), u(), "#26");
+        assert_eq!(reset_quiz_answer_overlay_position(), u(), "#39");
+
+        // #64 — audio bind thật: engine hôm nay chưa hỗ trợ ⇒ IPC nói đúng.
+        assert_eq!(
+            start_system_audio_capture(),
+            Err("E_UNSUPPORTED".to_string()),
+            "#64 must surface the engine's real verdict, never fake Ok"
+        );
+
+        // #27 — không có accelerator nào được đăng ký ⇒ map rỗng, không bịa.
+        assert_eq!(get_rust_shortcuts(), serde_json::json!({}));
+    }
+
+    // ==== T9 — trạng thái không cần cửa sổ (#47/#48) ============================
+
+    /// #47 — sidekick active ⇒ suspend hotkey host (tất cả tắt), dừng ⇒
+    /// khôi phục đúng giá trị trước đó; #48 — topmost keeper set/get.
+    #[test]
+    fn sidekick_and_topmost_state_roundtrip() {
+        let before = desktop::hotkeys();
+
+        assert!(set_sidekick_active(true), "#47 returns the new state");
+        let suspended = desktop::hotkeys();
+        assert!(
+            !suspended.capture && !suspended.hover && !suspended.typing && !suspended.toggle,
+            "sidekick active must suspend all host hotkeys (#47)"
+        );
+
+        assert!(!set_sidekick_active(false), "#47 resume returns new state (false)");
+        let after = desktop::hotkeys();
+        assert_eq!(after.capture, before.capture, "capture restored (#47)");
+        assert_eq!(after.hover, before.hover, "hover restored (#47)");
+        assert_eq!(after.typing, before.typing, "typing restored (#47)");
+        assert_eq!(after.toggle, before.toggle, "toggle restored (#47)");
+
+        // Dừng khi chưa suspend = no-op, không mất trạng thái (R4).
+        set_sidekick_active(false);
+        let again = desktop::hotkeys();
+        assert_eq!(again.capture, before.capture, "double resume is a no-op");
+
+        // #48 — setter trả đúng trạng thái đã đặt (mặc định bật — zero
+        // regression với vòng cửa sổ cũ).
+        assert!(crate::window_guard::topmost_keeper_enabled(), "default on");
+        assert!(!set_topmost_keeper_enabled(false));
+        assert!(!crate::window_guard::topmost_keeper_enabled());
+        assert!(set_topmost_keeper_enabled(true), "restored default-on (#48)");
+
+        // Shape {enabled, applied} cho nhóm cửa sổ — applied là predicate đọc
+        // từ cửa sổ, không phải echo (R5).
+        assert_eq!(
+            window_toggle_state(true, false),
+            serde_json::json!({ "enabled": true, "applied": false })
+        );
+    }
+
+    /// #16/#20/#21/#22/#23/#31 — status getter shape `{running, enabled,
+    /// intervalMs}`; `running` phải trùng CỜ THẬT của monitor tương ứng
+    /// (không giá trị nào làm bộ — R5).
+    #[test]
+    fn monitor_status_getters_report_real_flags() {
+        let _lock = lock_disk();
+        let _g = AppdataGuard::new("t9_status");
+        write_settings(r#"{"envTarget":"seb"}"#);
+
+        let values = [
+            get_log_filter_monitor_status(),
+            get_clipboard_bypass_monitor_status(),
+            get_lockscreen_bypass_monitor_status(),
+            get_wda_monitor_status(),
+            get_kiosk_monitor_status(),
+            get_patch_enforcement_monitor_status(),
+        ];
+        let flags: [&MonitorCell; 6] = [
+            &LOG_FILTER_MONITOR,
+            &CLIPBOARD_MONITOR,
+            &LOCKSCREEN_MONITOR,
+            &WDA_MONITOR,
+            &KIOSK_MONITOR,
+            &PATCH_ENFORCEMENT_MONITOR,
+        ];
+        for (v, flag) in values.iter().zip(flags.iter()) {
+            for key in ["running", "enabled", "intervalMs"] {
+                assert!(v.get(key).is_some(), "missing key {key} in {v}");
+            }
+            assert_eq!(
+                v["running"],
+                serde_json::json!(flag.running()),
+                "running must equal the real monitor flag (R5): {v}"
+            );
+            assert!(v["intervalMs"].as_u64().unwrap_or(0) > 0, "interval must be real");
+        }
+        // Kiosk/patch dùng chu kỳ process_monitor (vòng always-on).
+        assert_eq!(
+            get_kiosk_monitor_status()["intervalMs"],
+            serde_json::json!(settings::TUNING.process_monitor_cycle_ms as u64)
+        );
     }
 }
