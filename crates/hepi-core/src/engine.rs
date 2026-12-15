@@ -184,8 +184,18 @@ mod tests {
         Mock { stops: 0, patches: 0, rolls: 0, fail_patch: fail }
     }
 
+    /// Các test dưới đây dùng chung counter `LIVE` toàn cục — chạy tuần tự để
+    /// assert không phụ thuộc scheduling của test harness (R10: kết quả là
+    /// predicate xác định, không phải cảm nhận). Vào được lock dù test khác
+    /// đã panic (không cascade poison).
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     #[test]
     fn start_is_idempotent() {
+        let _serial = serial();
         let base = live_handles();
         let mut g = Guarded::new(mock(false), "T");
         let cfg = Config::from_settings(Settings::default());
@@ -199,6 +209,7 @@ mod tests {
 
     #[test]
     fn patch_error_rolls_back() {
+        let _serial = serial();
         let mut g = Guarded::new(mock(true), "T");
         let cfg = Config::from_settings(Settings::default());
         g.start(&cfg).unwrap();
@@ -209,6 +220,7 @@ mod tests {
 
     #[test]
     fn stop_twice_and_drop_are_safe() {
+        let _serial = serial();
         let base = live_handles();
         {
             let mut g = Guarded::new(mock(false), "T");

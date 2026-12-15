@@ -1,20 +1,24 @@
 //! Chế độ headless `--selftest`: chạy engine thật, in JSON ra stdout.
 //!
-//! Dùng cho E2E / CI: xác nhận engine chống SEB 3.x thực sự patch được
-//! (đọc byte trong bộ nhớ tiến trình đích sau khi patch), log cleaner có
-//! đổi file, Gemini có khoá, v.v.
+//! Dùng cho E2E / CI: xác nhận engine thực sự patch được (đọc byte trong bộ
+//! nhớ tiến trình đích sau khi patch), log cleaner có đổi file, Gemini có
+//! khoá, v.v. Dispatch theo target đã phân giải: dưới SVA chỉ nửa native
+//! chạy thật, phần IL báo `E_UNSUPPORTED` — không fake (design §4, R5).
 //!
-//! Không mở cửa sổ, không chạy monitor ⇒ chạy được khi SEB đang chiếm màn hình.
+//! Không mở cửa sổ, không chạy monitor ⇒ chạy được khi môi trường đích đang
+//! chiếm màn hình.
 
 use serde_json::json;
 
-use hepi_core::{log_cleaner, patch, seb3, settings, util};
+use hepi_core::env::EnvTarget;
+use hepi_core::{log_cleaner, patch, seb3, settings, sva, util};
 
 /// Kết quả self-test.
 pub fn run() -> serde_json::Value {
     let cfg = settings::Settings::load_or_default(
         std::fs::read_to_string(settings_path()).ok().as_deref(),
     );
+    let target = EnvTarget::resolve(cfg.env_target);
 
     let running = seb3::running();
     let procs: Vec<serde_json::Value> = running
@@ -23,23 +27,48 @@ pub fn run() -> serde_json::Value {
             json!({ "role": format!("{role:?}").to_lowercase(), "pid": pid, "name": name })
         })
         .collect();
+    let sva_procs: Vec<serde_json::Value> = sva::running()
+        .iter()
+        .map(|(role, pid, name)| {
+            json!({ "role": format!("{role:?}").to_lowercase(), "pid": pid, "name": name })
+        })
+        .collect();
 
-    // --- Áp engine ---
-    let log_filter = hepi_core::log_filter::apply_now();
-    let clipboard = hepi_core::clipboard_bypass::apply_now();
-    let lockscreen = hepi_core::lockscreen_bypass::apply_now();
-    let enforcement = hepi_core::patch_enforcement::apply_now();
+    // --- Áp engine theo target (design §3 bảng) ---
+    let engines = match target {
+        EnvTarget::Seb => json!({
+            "logFilter": res_bool(&hepi_core::log_filter::apply_now()),
+            "clipboard": res_bool(&hepi_core::clipboard_bypass::apply_now()),
+            "lockscreen": res_bool(&hepi_core::lockscreen_bypass::apply_now()),
+            "patchEnforcement": res_bool(&hepi_core::patch_enforcement::apply_now()),
+        }),
+        EnvTarget::Sva => json!({
+            // IL engines chết với target native — báo mã, không fake (R5).
+            "logFilter": "E_UNSUPPORTED",
+            "clipboard": "E_UNSUPPORTED",
+            "lockscreen": "E_UNSUPPORTED",
+            "patchEnforcement": match hepi_core::patch_enforcement::apply_now_sva() {
+                Ok(v) => json!(v),
+                Err(e) => json!(e.code()),
+            },
+        }),
+    };
 
     // --- Xác minh byte đã patch trong bộ nhớ tiến trình đích ---
-    let verify = verify_patches();
+    let verify = verify_patches(target);
 
-    // --- Log cleaner ---
-    let log_dir = log_cleaner::default_dir();
+    // --- Log cleaner (target-dispatched: SVA ⇒ `%LOCALAPPDATA%\SVA`, chỉ
+    // file `runtime.log*` với SVA_MARKERS — T13, T12 §1 #4; không dir ⇒ None) ---
+    let log_dir = log_cleaner::default_dir_for(target);
+    let markers: &[&str] = match target {
+        EnvTarget::Seb => &log_cleaner::MARKERS,
+        EnvTarget::Sva => &log_cleaner::SVA_MARKERS,
+    };
     let log_clean = match &log_dir {
         Some(d) => {
-            let before = count_marker_hits(d);
-            let changed = log_cleaner::clean_dir(d).unwrap_or(0);
-            let after = count_marker_hits(d);
+            let before = count_marker_hits(d, markers);
+            let changed = log_cleaner::clean_dir_for(target, d).unwrap_or(0);
+            let after = count_marker_hits(d, markers);
             json!({
                 "dir": d.to_string_lossy(),
                 "filesChanged": changed,
@@ -59,15 +88,12 @@ pub fn run() -> serde_json::Value {
     json!({
         "admin": util::is_admin(),
         "version": env!("CARGO_PKG_VERSION"),
+        "target": target.as_str(),
         "sebProcesses": procs,
+        "svaProcesses": sva_procs,
         "patchedPids": patch::patched_pids(),
         "openPatches": patch::open_count(),
-        "engines": {
-            "logFilter": res_bool(&log_filter),
-            "clipboard": res_bool(&clipboard),
-            "lockscreen": res_bool(&lockscreen),
-            "patchEnforcement": res_bool(&enforcement),
-        },
+        "engines": engines,
         "verify": verify,
         "logClean": log_clean,
         "gemini": gemini,
@@ -84,8 +110,8 @@ fn res_bool(r: &hepi_core::Res<bool>) -> serde_json::Value {
     }
 }
 
-/// Đếm số dòng log SEB chứa marker (đo trước/sau khi dọn).
-fn count_marker_hits(dir: &std::path::Path) -> usize {
+/// Đếm số dòng log chứa marker của target (đo trước/sau khi dọn).
+fn count_marker_hits(dir: &std::path::Path, markers: &[&str]) -> usize {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -100,7 +126,7 @@ fn count_marker_hits(dir: &std::path::Path) -> usize {
         };
         hits += text
             .lines()
-            .filter(|l| log_cleaner::MARKERS.iter().any(|m| l.contains(m)))
+            .filter(|l| markers.iter().any(|m| l.contains(m)))
             .count();
     }
     hits
@@ -109,7 +135,17 @@ fn count_marker_hits(dir: &std::path::Path) -> usize {
 /// Đọc byte đầu của các managed method đã patch để xác nhận trong RAM.
 ///
 /// Không đụng file trên đĩa (R2) — chỉ đọc bộ nhớ tiến trình đích.
-fn verify_patches() -> serde_json::Value {
+/// SVA: mọi check ở đây đều IL-only (metadata lookup, chết với target native
+/// [T2 §2]) ⇒ trả `E_UNSUPPORTED` cho từng check thay vì chạy lookup vô nghĩa
+/// (design §4).
+fn verify_patches(target: EnvTarget) -> serde_json::Value {
+    if target == EnvTarget::Sva {
+        let mut out = serde_json::Map::new();
+        for label in ["logFilter", "lockscreen", "clipboard", "belongsToSeb"] {
+            out.insert(label.to_string(), json!("E_UNSUPPORTED"));
+        }
+        return serde_json::Value::Object(out);
+    }
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_ALL_ACCESS};
 

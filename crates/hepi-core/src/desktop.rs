@@ -141,6 +141,12 @@ pub fn set_hotkeys(h: Hotkeys) {
     *HOTKEYS.lock().unwrap() = h;
 }
 
+/// Trạng thái hotkey hiện tại (dùng cho suspend/resume `set_sidekick_active`,
+/// IPC #47 — sidekick đang chạy thì tắt hotkey của host, dừng thì khôi phục).
+pub fn hotkeys() -> Hotkeys {
+    *HOTKEYS.lock().unwrap()
+}
+
 unsafe extern "system" fn hook_cb(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
@@ -212,11 +218,15 @@ pub fn attach_thread_to(desktop: &str) -> Res<()> {
     Ok(())
 }
 
-/// Desktop khác 'Default' mà tiến trình SEB đang chiếu (desktop cách ly của SEB).
+/// Desktop khác 'Default' mà tiến trình phiên đang chiếu — **discovery**,
+/// không hardcode tên (design §3 #1).
 ///
-/// SEB 3 tạo desktop riêng (`CreateNewDesktop`) rồi switch sang. Cửa sổ của ta
-/// tạo trên 'Default' ⇒ không hiển thị ⇒ "app biến mất".
-pub fn seb_desktop_of(pids: &[u32]) -> Option<String> {
+/// Tên desktop cách ly của SVA là UNKNOWN [T1 §6.2] ⇒ chỉ enumerate:
+/// với mỗi pid, `desktop_of_pid` chọn desktop chứa nhiều cửa sổ của nó nhất
+/// (§10), loại 'Default'. Với SEB 3: desktop do SEB tạo (`CreateNewDesktop`)
+/// rồi switch sang — cửa sổ của ta trên 'Default' ⇒ không hiển thị ⇒
+/// "app biến mất".
+pub fn env_desktop_of(pids: &[u32]) -> Option<String> {
     for pid in pids {
         if let Ok(name) = desktop_of_pid(*pid) {
             if !name.eq_ignore_ascii_case("Default") && !name.is_empty() {
@@ -225,6 +235,11 @@ pub fn seb_desktop_of(pids: &[u32]) -> Option<String> {
         }
     }
     None
+}
+
+/// Tên cũ — alias mỏng của [`env_desktop_of`] (back-compat, design §3 #1).
+pub fn seb_desktop_of(pids: &[u32]) -> Option<String> {
+    env_desktop_of(pids)
 }
 
 /// Tên desktop hiện tại của luồng hiện tại.

@@ -9,7 +9,7 @@ const TOGGLES = [
   ["sebKioskBypass", "Chặn SEB (kiosk bypass)"],
   ["sebPatchEnforcement", "Né giám sát (patch enforcement)"],
   ["sebLogFilter", "Chặn gửi log SEB"],
-  ["sebLogCleaner", "Tự dọn log SEB"],
+  ["sebLogCleaner", "Tự dọn log"],
   ["sebClipboardBypass", "Bypass clipboard"],
   ["sebLockscreenBypass", "Bypass khoá màn hình"],
   ["sebDesktopSwitch", "Tự đổi desktop của SEB"],
@@ -62,6 +62,8 @@ function renderToggles() {
     input.addEventListener("change", () => {
       settings[key] = input.checked;
       save();
+      // "Tự dọn log" (T14): ngoài việc lưu cờ, còn bật/tắt monitor định kỳ.
+      if (key === "sebLogCleaner") syncLogCleanerMonitor(input.checked);
     });
     row.append(name, input);
     box.append(row);
@@ -75,6 +77,37 @@ async function save() {
     show("private-out", "Đã lưu cấu hình.");
   } catch (err) {
     show("private-out", String(err));
+  }
+}
+
+/* ---------- Panel 2: monitor dọn log định kỳ (T14) ---------- */
+
+/** Bật/tắt monitor dọn log theo toggle "Tự dọn log" (idempotent phía backend). */
+async function syncLogCleanerMonitor(on) {
+  if (!invoke) return;
+  try {
+    await invoke(on ? "start_env_log_cleaner_monitor" : "stop_env_log_cleaner_monitor");
+  } catch (err) {
+    text("st-logcleaner", String(err));
+    return;
+  }
+  refreshLogCleanerStatus();
+}
+
+/** Dòng trạng thái trung thực: đang chạy / chu kỳ / target (đọc từ IPC). */
+async function refreshLogCleanerStatus() {
+  if (!invoke) return;
+  try {
+    const s = await invoke("get_env_log_cleaner_status");
+    const target = s.target || "?";
+    text(
+      "st-logcleaner",
+      s.running
+        ? `đang chạy · ${Math.round((s.intervalMs || 0) / 1000)}s · target ${target}`
+        : `dừng · target ${target}`
+    );
+  } catch {
+    text("st-logcleaner", "lỗi");
   }
 }
 
@@ -214,6 +247,44 @@ async function captureScreen() {
   chatAdd("user", "[đã đính kèm ảnh chụp màn hình]");
 }
 
+/* ---------- Panel 1: gửi ảnh lên ChatGPT web (T15) ---------- */
+
+/** Lý do lỗi → tiếng Việt (khớp phong cách sao chép hiện có; giữ mã gốc nếu lạ). */
+const SEND_REASON = {
+  no_capture: "chưa có ảnh chụp — bấm Chụp màn hình trước",
+  focus_failed: "không focus được cửa sổ ChatGPT",
+  E_NO_TARGET: "chưa mở được cửa sổ ChatGPT",
+  E_STATE: "ảnh không hợp lệ",
+  E_ACCESS: "không ghi được clipboard hoặc không gửi được phím",
+  E_TIMEOUT: "hết thời gian chờ cửa sổ ChatGPT",
+};
+
+/** Chụp (nếu có) → gửi → dán Ctrl+V vào cửa sổ ChatGPT; lỗi hiện rõ, không nuốt. */
+async function sendToChatGPT() {
+  if (!invoke) return;
+  const btn = $("btn-send-chatgpt");
+  if (btn) btn.disabled = true;
+  text("send-status", "Đang gửi ảnh lên ChatGPT…");
+  try {
+    const r = await invoke("chatgpt_send_screenshot", {
+      dataUrl: shotB64 ? "data:image/png;base64," + shotB64 : null,
+    });
+    if (r && r.ok) {
+      text(
+        "send-status",
+        "Đã gửi ảnh lên ChatGPT — đã dán (Ctrl+V) vào cửa sổ ChatGPT."
+      );
+    } else {
+      const reason = (r && r.reason) || "không rõ";
+      text("send-status", "Không gửi được: " + (SEND_REASON[reason] || reason));
+    }
+  } catch (err) {
+    text("send-status", "Lỗi: " + String(err));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 /* ---------- Panel 3: Status ---------- */
 
 async function refreshStatus() {
@@ -248,6 +319,9 @@ async function refreshStatus() {
     const p = s.processes || {};
     const one = (k) =>
       p[k] ? `${p[k].name} (pid ${p[k].pid})` : "không chạy";
+    // Target đã phân giải — thêm khoá `target` (design §4): dưới SVA các dòng
+    // bên dưới là tiến trình SVA (role `runtime`/`browser` khớp khoá cũ).
+    text("st-target", s.target || "—");
     text("st-seb-client", one("client"));
     text("st-seb-runtime", one("runtime"));
     text("st-seb-browser", one("browser"));
@@ -277,6 +351,9 @@ async function refreshStatus() {
   } catch (err) {
     show("status-out", String(err));
   }
+
+  // Monitor dọn log (T14)
+  refreshLogCleanerStatus();
 }
 
 /* ---------- Generic action runner ---------- */
@@ -296,6 +373,7 @@ async function run(cmd, outId = "private-out", args = {}) {
 
 $("btn-ask")?.addEventListener("click", ask);
 $("btn-capture")?.addEventListener("click", captureScreen);
+$("btn-send-chatgpt")?.addEventListener("click", sendToChatGPT);
 $("btn-clear-quiz")?.addEventListener("click", () => {
   const box = $("quiz-chat");
   if (!box) return;
@@ -363,6 +441,8 @@ async function boot() {
     settings = {};
   }
   renderToggles();
+  // T14: cờ "Tự dọn log" bật ⇒ monitor định kỳ chạy ngay từ đầu (idempotent).
+  if (settings?.sebLogCleaner) syncLogCleanerMonitor(true);
   refreshStatus();
   setInterval(refreshStatus, 4000);
   text("st-ver", await appVersion());

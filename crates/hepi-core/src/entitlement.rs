@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{E, Res};
 
-pub const DEFAULT_API: &str = "https://api.hepi.help";
-pub const LEGACY_API: [&str; 2] = ["https://api.easyquiz.cc", "https://api.easyquiz.io"];
+/// API backend — mặc định TẮT (không dùng tên miền hepi/easyquiz cũ).
+/// Bật bằng env `HEPI_API_URL` nếu tự host riêng.
+pub const DEFAULT_API: &str = "";
 pub const PUBLIC_KEY_B64: &str = "MCowBQYDK2VwAyEAXPsiIxlXOJe7UbxucA3LmFS7CxynVF5kHPVmo/ZHa8=";
 
 #[derive(Serialize, Deserialize, Default, Clone)]

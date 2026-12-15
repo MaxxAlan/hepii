@@ -40,12 +40,14 @@
         <div class="row wrap">
           <button class="primary" id="btn-ask">Hỏi Gemini</button>
           <button class="ghost" id="btn-capture">Chụp màn hình</button>
+          <button class="ghost" id="btn-send-chatgpt">Gửi lên ChatGPT</button>
           <button class="ghost" id="btn-clear-quiz">Xoá hội thoại</button>
         </div>
         <div class="shot" id="shot-box" hidden>
           <img id="shot-img" alt="Ảnh đã chụp" />
           <div class="shot-meta" id="shot-meta"></div>
         </div>
+        <p class="muted small" id="send-status"></p>
         <div class="chat" id="quiz-chat">
           <p class="muted empty">Chưa có câu hỏi nào.</p>
         </div>
@@ -79,6 +81,9 @@
           <h2>Chống SEB</h2>
         </div>
         <div class="toggles" id="toggles"></div>
+        <dl class="kv">
+          <dt>Monitor dọn log</dt><dd id="st-logcleaner">—</dd>
+        </dl>
       </div>
 
       <div class="block">
@@ -120,6 +125,7 @@
           <button class="ghost tiny" id="btn-refresh-status">Làm mới</button>
         </div>
         <dl class="kv">
+          <dt>Target</dt><dd id="st-target">—</dd>
           <dt>Client</dt><dd id="st-seb-client">—</dd>
           <dt>Runtime</dt><dd id="st-seb-runtime">—</dd>
           <dt>Browser</dt><dd id="st-seb-browser">—</dd>
