@@ -1,0 +1,13 @@
+[ai]
+; pollinations = free, không cần key, chỉ giải được đề dạng text
+; gemini       = cần key (aistudio.google.com/apikey - free tier), bật được vision (chụp ảnh đề)
+; custom       = endpoint riêng, trả plain text
+provider=pollinations
+model=openai
+gemini_key=
+custom_url=
+
+[ui]
+alpha=232
+width=620
+height=300

@@ -1,0 +1,6 @@
+dist/*.exe
+*.o
+
+# local
+selftest.txt
+cap.png
