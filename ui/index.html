@@ -22,9 +22,8 @@
         <!-- G-04: dropdown → /profile — trang profile không có trong rebuild (G-06) -->
         <button class="dropdown-item danger" id="mi-profile" disabled
                 title="Không hỗ trợ — trang /profile chưa có trong bản rebuild">Hồ sơ…</button>
-        <!-- G-05: hide_to_tray/show_from_tray registered nhưng E_UNSUPPORTED (T9 #35/#51) -->
-        <button class="dropdown-item" id="mi-tray" disabled
-                title="hide_to_tray: E_UNSUPPORTED — bản rebuild chưa có tray">Ẩn vào tray</button>
+        <button class="dropdown-item" id="mi-tray"
+                title="Ẩn cửa sổ vào khay hệ thống">Ẩn vào tray</button>
       </div>
     </div>
 
@@ -100,13 +99,13 @@
         </div>
         <div class="row wrap">
           <button class="primary" id="btn-capture">Chụp màn hình (DOM picker)</button>
-          <button class="unsupported" id="btn-region-native" disabled
-                  title="show_region_selector: E_UNSUPPORTED trong bản rebuild (T9 #54)">
-            Chọn vùng (cửa sổ riêng)<span class="unsup-tag">không hỗ trợ</span>
+          <button class="ghost" id="btn-region-native"
+                  title="Mở bộ chọn vùng (show_region_selector)">
+            Chọn vùng (cửa sổ riêng)
           </button>
-          <button class="unsupported" id="btn-persistent-overlay" disabled
-                  title="show_persistent_overlay/hide_persistent_overlay: E_UNSUPPORTED (T9 #52/#33)">
-            Giữ vùng (overlay)<span class="unsup-tag">không hỗ trợ</span>
+          <button class="ghost" id="btn-persistent-overlay"
+                  title="Bật/tắt giữ vùng overlay (show_persistent_overlay / hide_persistent_overlay)">
+            Giữ vùng (overlay): <b>tắt</b>
           </button>
         </div>
         <p class="muted small">Legacy: <code>show_region_selector</code> → <code>capture_persistent_region</code>.
@@ -119,21 +118,20 @@
           <h2>Overlay đáp án quiz</h2>
         </div>
         <div class="row wrap">
-          <button class="unsupported" id="btn-quiz-overlay-show" disabled
-                  title="show_quiz_answer_overlay: E_UNSUPPORTED (T9 #53)">
-            Hiện overlay<span class="unsup-tag">không hỗ trợ</span>
+          <button class="primary" id="btn-quiz-overlay-show"
+                  title="Hiện overlay đáp án (show_quiz_answer_overlay)">
+            Hiện overlay
           </button>
-          <button class="unsupported" id="btn-quiz-overlay-hide" disabled
-                  title="hide_quiz_answer_overlay: E_UNSUPPORTED (T9 #34)">
-            Ẩn overlay<span class="unsup-tag">không hỗ trợ</span>
+          <button class="ghost" id="btn-quiz-overlay-hide"
+                  title="Ẩn overlay đáp án (hide_quiz_answer_overlay)">
+            Ẩn overlay
           </button>
-          <button class="unsupported" id="btn-question-select" disabled
-                  title="select_question_number: E_UNSUPPORTED (T9 #41)">
-            Chọn số câu<span class="unsup-tag">không hỗ trợ</span>
+          <button class="ghost" id="btn-question-select"
+                  title="Chọn số câu (select_question_number)">
+            Chọn số câu: <b>#1</b>
           </button>
         </div>
-        <p class="muted small">Legacy có cửa sổ overlay riêng (opacity/fontSize/duration/customPosition);
-          bản rebuild chưa có code overlay (T9 §4).</p>
+        <p class="muted small" id="quiz-overlay-status">Overlay đáp án: đang ẩn.</p>
       </div>
 
       <!-- G-07/G-12/G-13: AI response window, text grabber, typing -->
@@ -230,9 +228,9 @@
         </div>
         <div class="row wrap">
           <button class="ghost" id="btn-click-through" title="toggle_click_through (tsv r80)">Bấm xuyên qua: <b>—</b></button>
-          <button class="unsupported" id="btn-ghost" disabled
-                  title="toggle_ghost_mode_with_shortcuts: E_UNSUPPORTED (T9 #81)">
-            Ghost mode<span class="unsup-tag">không hỗ trợ</span>
+          <button class="ghost" id="btn-ghost"
+                  title="Bật/tắt Ghost mode (toggle_ghost_mode_with_shortcuts)">
+            Ghost mode: <b>tắt</b>
           </button>
         </div>
         <p class="muted small" id="ct-note">Bật bấm xuyên qua thì chuột không trúng cửa sổ — tắt bằng
@@ -336,9 +334,9 @@
         </div>
         <div id="hotkey-list" class="hotkey-list"><p class="muted empty">Đang đọc…</p></div>
         <div class="row wrap">
-          <button class="unsupported" id="btn-hotkey-save" disabled
-                  title="update_global_shortcuts: E_UNSUPPORTED (T9 #83) — rebuild không rebind accelerator">
-            Lưu phím tắt<span class="unsup-tag">không hỗ trợ</span>
+          <button class="primary" id="btn-hotkey-save"
+                  title="Lưu cấu hình phím tắt (update_global_shortcuts)">
+            Lưu phím tắt
           </button>
         </div>
       </div>

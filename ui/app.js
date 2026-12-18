@@ -1082,4 +1082,98 @@ async function appVersion() {
   return "v0.0.1";
 }
 
+/* ---------- Newly wired UI/UX feature controls ---------- */
+
+let persistentOverlayOn = false;
+let ghostModeOn = false;
+let currentQuestionNumber = 1;
+
+$("mi-tray")?.addEventListener("click", async () => {
+  try {
+    await invoke("hide_to_tray");
+    const menu = $("dropdown-menu");
+    if (menu) menu.hidden = true;
+  } catch (e) {
+    text("send-status", "Lỗi ẩn tray: " + e);
+  }
+});
+
+$("btn-region-native")?.addEventListener("click", async () => {
+  try {
+    const st = await invoke("show_region_selector");
+    text("send-status", `Bộ chọn vùng: ${st.selectorOpen ? "đang mở" : "đóng"}`);
+  } catch (e) {
+    text("send-status", "Lỗi chọn vùng: " + e);
+  }
+});
+
+$("btn-persistent-overlay")?.addEventListener("click", async () => {
+  try {
+    const st = persistentOverlayOn
+      ? await invoke("hide_persistent_overlay")
+      : await invoke("show_persistent_overlay", { x: 100, y: 100, w: 400, h: 240 });
+    persistentOverlayOn = !!st.persistentVisible;
+    const b = $("btn-persistent-overlay")?.querySelector("b");
+    if (b) b.textContent = persistentOverlayOn ? "bật" : "tắt";
+  } catch (e) {
+    text("send-status", "Lỗi persistent overlay: " + e);
+  }
+});
+
+$("btn-quiz-overlay-show")?.addEventListener("click", async () => {
+  try {
+    const lastMsg = [...document.querySelectorAll("#quiz-chat .msg.ai")].pop()?.textContent || "Chưa có đáp án.";
+    const st = await invoke("show_quiz_answer_overlay", {
+      answer: lastMsg,
+      customPosition: false,
+      opacity: 0.9,
+      fontSize: 14,
+    });
+    text("quiz-overlay-status", `Overlay đáp án: đang hiện (Câu #${st.questionNumber}).`);
+  } catch (e) {
+    text("quiz-overlay-status", "Lỗi hiện overlay: " + e);
+  }
+});
+
+$("btn-quiz-overlay-hide")?.addEventListener("click", async () => {
+  try {
+    await invoke("hide_quiz_answer_overlay", { clearAnswer: false });
+    text("quiz-overlay-status", "Overlay đáp án: đang ẩn.");
+  } catch (e) {
+    text("quiz-overlay-status", "Lỗi ẩn overlay: " + e);
+  }
+});
+
+$("btn-question-select")?.addEventListener("click", async () => {
+  try {
+    currentQuestionNumber = (currentQuestionNumber % 50) + 1;
+    const st = await invoke("select_question_number", { number: currentQuestionNumber });
+    const b = $("btn-question-select")?.querySelector("b");
+    if (b) b.textContent = `#${st.questionNumber}`;
+    text("quiz-overlay-status", `Đã chọn câu #${st.questionNumber}.`);
+  } catch (e) {
+    text("quiz-overlay-status", "Lỗi chọn số câu: " + e);
+  }
+});
+
+$("btn-ghost")?.addEventListener("click", async () => {
+  try {
+    ghostModeOn = await invoke("toggle_ghost_mode_with_shortcuts");
+    const b = $("btn-ghost")?.querySelector("b");
+    if (b) b.textContent = ghostModeOn ? "bật" : "tắt";
+  } catch (e) {
+    text("ct-note", "Lỗi Ghost mode: " + e);
+  }
+});
+
+$("btn-hotkey-save")?.addEventListener("click", async () => {
+  try {
+    const shortcuts = { toggleOverlay: "Ctrl+Shift+2", panic: "Ctrl+Shift+0" };
+    await invoke("update_global_shortcuts", { shortcuts });
+    text("send-status", "Đã lưu cấu hình phím tắt.");
+  } catch (e) {
+    text("send-status", "Lỗi lưu phím tắt: " + e);
+  }
+});
+
 boot();

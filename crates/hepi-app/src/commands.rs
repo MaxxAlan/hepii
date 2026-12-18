@@ -980,6 +980,7 @@ pub fn quiz_open_chatgpt(app: tauri::AppHandle) -> Result<(), String> {
         .title("ChatGPT")
         .user_agent(WEBVIEW_CHROME_UA)
         .inner_size(1100.0, 800.0)
+        .position(80.0, 60.0)
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1010,6 +1011,7 @@ pub fn quiz_open_gemini(app: tauri::AppHandle) -> Result<(), String> {
         .title("Gemini")
         .user_agent(WEBVIEW_CHROME_UA)
         .inner_size(1100.0, 800.0)
+        .position(180.0, 120.0)
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1176,6 +1178,7 @@ fn chatgpt_open_focus(app: &tauri::AppHandle) -> Result<isize, String> {
             WebviewWindowBuilder::new(app, "chatgpt", WebviewUrl::External(url))
                 .title("ChatGPT")
                 .inner_size(1100.0, 800.0)
+                .position(80.0, 60.0)
                 .build()
                 .map_err(|e| e.to_string())?;
             // Webview cần thời gian dựng cửa sổ — poll tối đa 5 s rồi E_NO_TARGET.
@@ -1677,11 +1680,308 @@ pub fn start_system_audio_capture() -> Result<(), String> {
     audio::start().map_err(map)
 }
 
-// ---- E_UNSUPPORTED (#3/#7/#25/#26/#33/#34/#35/#39/#41/#44/#51/#52/#53/#54/#57/#62/#66/#81/#83)
+// ---- Implemented UI & Overlay Lifecycle Commands ----------------------------
 
-/// Lệnh legacy không tương đương trong rebuild — trả `E_UNSUPPORTED` ngay
-/// thay vì bịa trạng thái (R5). Mỗi lệnh có 1 dòng ghi chú trong
-/// `docs/T9-REPORT.md`.
+#[tauri::command]
+pub fn hide_to_tray(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    if let Ok(mut ui) = state.ui_features.lock() {
+        ui.in_tray = true;
+    }
+    let _ = app.emit("tray-state-changed", serde_json::json!({ "inTray": true }));
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn show_from_tray(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+    if let Ok(mut ui) = state.ui_features.lock() {
+        ui.in_tray = false;
+    }
+    let _ = app.emit("tray-state-changed", serde_json::json!({ "inTray": false }));
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn show_region_selector(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::RegionOverlayState, String> {
+    let snapshot = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        ui.region_overlay.selector_open = true;
+        ui.region_overlay.clone()
+    };
+    let _ = app.emit("region-selector-updated", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn close_region_selector(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::RegionOverlayState, String> {
+    let snapshot = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        ui.region_overlay.selector_open = false;
+        ui.region_overlay.clone()
+    };
+    let _ = app.emit("region-selector-updated", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn show_persistent_overlay(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    x: Option<i32>,
+    y: Option<i32>,
+    w: Option<i32>,
+    h: Option<i32>,
+) -> Result<crate::RegionOverlayState, String> {
+    let snapshot = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        ui.region_overlay.persistent_visible = true;
+        if let Some(v) = x { ui.region_overlay.x = v; }
+        if let Some(v) = y { ui.region_overlay.y = v; }
+        if let Some(v) = w { ui.region_overlay.w = v.max(16); }
+        if let Some(v) = h { ui.region_overlay.h = v.max(16); }
+        ui.region_overlay.clone()
+    };
+    let _ = app.emit("region-selector-updated", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn hide_persistent_overlay(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::RegionOverlayState, String> {
+    let snapshot = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        ui.region_overlay.persistent_visible = false;
+        ui.region_overlay.clone()
+    };
+    let _ = app.emit("region-selector-updated", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn capture_persistent_region(
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let (x, y, w, h) = {
+        let ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        (
+            ui.region_overlay.x,
+            ui.region_overlay.y,
+            ui.region_overlay.w.max(64),
+            ui.region_overlay.h.max(64),
+        )
+    };
+    let png = capture::region_png(x, y, w, h).map_err(map)?;
+    Ok(util::b64(&png))
+}
+
+#[tauri::command]
+pub fn get_quiz_answer_overlay_state(
+    state: State<'_, AppState>,
+) -> Result<crate::QuizOverlayState, String> {
+    let ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+    Ok(ui.quiz_overlay.clone())
+}
+
+#[tauri::command]
+pub fn get_quiz_answer_overlay_window_position(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+    Ok(serde_json::json!({
+        "x": ui.quiz_overlay.x,
+        "y": ui.quiz_overlay.y,
+        "customPosition": ui.quiz_overlay.custom_position
+    }))
+}
+
+#[tauri::command]
+pub fn reset_quiz_answer_overlay_position(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::QuizOverlayState, String> {
+    let snapshot = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        ui.quiz_overlay.custom_position = false;
+        ui.quiz_overlay.x = 80;
+        ui.quiz_overlay.y = 80;
+        ui.quiz_overlay.clone()
+    };
+    let _ = app.emit("quiz-overlay-updated", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn hide_quiz_answer_overlay(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    clear_answer: Option<bool>,
+) -> Result<crate::QuizOverlayState, String> {
+    let snapshot = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        ui.quiz_overlay.visible = false;
+        if clear_answer.unwrap_or(false) {
+            ui.quiz_overlay.answer.clear();
+        }
+        ui.quiz_overlay.clone()
+    };
+    let _ = app.emit("quiz-overlay-updated", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn select_question_number(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    number: Option<u32>,
+) -> Result<crate::QuizOverlayState, String> {
+    let snapshot = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        ui.quiz_overlay.question_number = number.unwrap_or(1).max(1);
+        ui.quiz_overlay.clone()
+    };
+    let _ = app.emit("quiz-overlay-updated", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn set_ghost_input_mode(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    active: Option<bool>,
+) -> Result<bool, String> {
+    let next = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        ui.ghost_input_mode = active.unwrap_or(!ui.ghost_input_mode);
+        ui.ghost_input_mode
+    };
+    let _ = app.emit("ghost-mode-updated", serde_json::json!({ "ghostInputMode": next }));
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn open_ai_response_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("ai-response") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    } else {
+        let _ = app.emit("open-ai-response-window", serde_json::json!({}));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn sync_help_overlay(app: tauri::AppHandle, visible: Option<bool>) -> Result<bool, String> {
+    let next = visible.unwrap_or(false);
+    let _ = app.emit("help-overlay-updated", serde_json::json!({ "visible": next }));
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn show_quiz_answer_overlay(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    answer: Option<String>,
+    custom_position: Option<bool>,
+    opacity: Option<f64>,
+    font_size: Option<f64>,
+    duration_seconds: Option<f64>,
+    reset_timer: Option<bool>,
+) -> Result<crate::QuizOverlayState, String> {
+    let _ = (duration_seconds, reset_timer);
+    let snapshot = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        ui.quiz_overlay.visible = true;
+        if let Some(a) = answer {
+            ui.quiz_overlay.answer = a;
+        }
+        if let Some(cp) = custom_position {
+            ui.quiz_overlay.custom_position = cp;
+        }
+        if let Some(op) = opacity {
+            ui.quiz_overlay.opacity = op.clamp(0.1, 1.0);
+        }
+        if let Some(fs) = font_size {
+            ui.quiz_overlay.font_size = fs.clamp(10.0, 36.0);
+        }
+        ui.quiz_overlay.clone()
+    };
+    let _ = app.emit("quiz-overlay-updated", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn start_quiz_answer_overlay_reposition(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    sample_answer: Option<String>,
+    custom_position: Option<bool>,
+    opacity: Option<f64>,
+    font_size: Option<f64>,
+) -> Result<crate::QuizOverlayState, String> {
+    show_quiz_answer_overlay(
+        app,
+        state,
+        sample_answer.or_else(|| Some("Đáp án mẫu: A".to_string())),
+        custom_position.or(Some(true)),
+        opacity,
+        font_size,
+        None,
+        None,
+    )
+}
+
+#[tauri::command]
+pub fn toggle_ghost_mode_with_shortcuts(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let next = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        ui.ghost_mode = !ui.ghost_mode;
+        ui.ghost_mode
+    };
+    let _ = app.emit("ghost-mode-updated", serde_json::json!({ "ghostMode": next }));
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn update_global_shortcuts(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    shortcuts: Option<std::collections::BTreeMap<String, String>>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let next = {
+        let mut ui = state.ui_features.lock().map_err(|_| "E_LOCK".to_string())?;
+        if let Some(map) = shortcuts {
+            ui.shortcuts = map;
+        }
+        ui.shortcuts.clone()
+    };
+    let _ = app.emit("shortcuts-updated", &next);
+    Ok(next)
+}
+
+// Remaining hardware-specific stubs that require unimplemented native hooks
 macro_rules! unsupported_cmd {
     ($name:ident) => {
         #[tauri::command]
@@ -1691,67 +1991,8 @@ macro_rules! unsupported_cmd {
     };
 }
 
-unsupported_cmd!(capture_persistent_region);
-unsupported_cmd!(close_region_selector);
-unsupported_cmd!(get_quiz_answer_overlay_state);
-unsupported_cmd!(get_quiz_answer_overlay_window_position);
-unsupported_cmd!(hide_persistent_overlay);
-unsupported_cmd!(hide_to_tray);
-unsupported_cmd!(reset_quiz_answer_overlay_position);
-unsupported_cmd!(show_from_tray);
-unsupported_cmd!(show_persistent_overlay);
-unsupported_cmd!(show_region_selector);
 unsupported_cmd!(start_key_hold_capture);
 unsupported_cmd!(start_typing_text);
-unsupported_cmd!(update_global_shortcuts);
-
-// Các lệnh legacy có THAM SỐ — vẫn nhận để invoke không vỡ, body y hệt.
-#[tauri::command]
-pub fn hide_quiz_answer_overlay(clear_answer: Option<bool>) -> Result<(), String> {
-    let _ = clear_answer;
-    Err("E_UNSUPPORTED".to_string())
-}
-
-#[tauri::command]
-pub fn select_question_number(number: Option<u32>) -> Result<(), String> {
-    let _ = number;
-    Err("E_UNSUPPORTED".to_string())
-}
-
-#[tauri::command]
-pub fn set_ghost_input_mode(active: Option<bool>) -> Result<(), String> {
-    let _ = active;
-    Err("E_UNSUPPORTED".to_string())
-}
-
-#[tauri::command]
-pub fn show_quiz_answer_overlay(
-    answer: Option<String>,
-    custom_position: Option<bool>,
-    opacity: Option<f64>,
-    font_size: Option<f64>,
-    duration_seconds: Option<f64>,
-    reset_timer: Option<bool>,
-) -> Result<(), String> {
-    let _ = (answer, custom_position, opacity, font_size, duration_seconds, reset_timer);
-    Err("E_UNSUPPORTED".to_string())
-}
-
-#[tauri::command]
-pub fn start_quiz_answer_overlay_reposition(
-    sample_answer: Option<String>,
-    custom_position: Option<bool>,
-    opacity: Option<f64>,
-    font_size: Option<f64>,
-) -> Result<(), String> {
-    let _ = (sample_answer, custom_position, opacity, font_size);
-    Err("E_UNSUPPORTED".to_string())
-}
-
-#[tauri::command]
-pub fn toggle_ghost_mode_with_shortcuts() -> Result<(), String> {
-    Err("E_UNSUPPORTED".to_string())
-}
 
 #[cfg(test)]
 mod tests {

@@ -57,6 +57,7 @@ pub fn boot() -> Res<()> {
         settings: Arc::new(Mutex::new(cfg.clone())),  // Wrap in Arc for shared mutable access
         receipt: Mutex::new(None),
         monitor: Mutex::new(false),
+        ui_features: Mutex::new(crate::UiFeatureState::default()),
     };
 
     let settings_for_monitor = Arc::clone(&app_state.settings);
@@ -187,6 +188,8 @@ pub fn boot() -> Res<()> {
             commands::quiz_ask_chatgpt,
             commands::quiz_ask_image,
             commands::screen_size,
+            commands::open_ai_response_window,
+            commands::sync_help_overlay,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
