@@ -962,16 +962,23 @@ pub fn quiz_ai_status() -> serde_json::Value {
     })
 }
 
+const WEBVIEW_CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
 /// Mở ChatGPT web trong cửa sổ riêng (webview ngoài).
 #[tauri::command]
 pub fn quiz_open_chatgpt(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    if let Some(w) = app.get_webview_window("chatgpt") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
     let url = "https://chatgpt.com/"
         .parse::<url::Url>()
         .map_err(|_| "E_NO_TARGET".to_string())?;
-    let _ = app.get_webview_window("chatgpt");
     WebviewWindowBuilder::new(&app, "chatgpt", WebviewUrl::External(url))
         .title("ChatGPT")
+        .user_agent(WEBVIEW_CHROME_UA)
         .inner_size(1100.0, 800.0)
         .build()
         .map_err(|e| e.to_string())?;
@@ -984,6 +991,57 @@ pub fn quiz_close_chatgpt(app: tauri::AppHandle) -> bool {
     match app.get_webview_window("chatgpt") {
         Some(w) => w.close().is_ok(),
         None => false,
+    }
+}
+
+/// Mở Gemini web (free, không cần API key) trong cửa sổ riêng.
+#[tauri::command]
+pub fn quiz_open_gemini(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    if let Some(w) = app.get_webview_window("gemini") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let url = "https://gemini.google.com/"
+        .parse::<url::Url>()
+        .map_err(|_| "E_NO_TARGET".to_string())?;
+    WebviewWindowBuilder::new(&app, "gemini", WebviewUrl::External(url))
+        .title("Gemini")
+        .user_agent(WEBVIEW_CHROME_UA)
+        .inner_size(1100.0, 800.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Đóng cửa sổ Gemini web nếu đang mở.
+#[tauri::command]
+pub fn quiz_close_gemini(app: tauri::AppHandle) -> bool {
+    match app.get_webview_window("gemini") {
+        Some(w) => w.close().is_ok(),
+        None => false,
+    }
+}
+
+/// Trạng thái đăng nhập Gemini web: đọc cookie phiên Google của webview.
+#[tauri::command]
+pub fn quiz_gemini_login(app: tauri::AppHandle) -> serde_json::Value {
+    let Some(win) = app.get_webview_window("main") else {
+        return serde_json::json!({ "loggedIn": false, "reason": "no window" });
+    };
+    let Ok(url) = "https://gemini.google.com/".parse::<url::Url>() else {
+        return serde_json::json!({ "loggedIn": false });
+    };
+    match win.cookies_for_url(url) {
+        Ok(cookies) => {
+            let logged = cookies.iter().any(|c| {
+                let n = c.name();
+                n == "__Secure-1PSID" || n == "SID" || n == "SAPISID"
+            });
+            serde_json::json!({ "loggedIn": logged, "cookies": cookies.len() })
+        }
+        Err(e) => serde_json::json!({ "loggedIn": false, "reason": e.to_string() }),
     }
 }
 

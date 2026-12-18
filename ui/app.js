@@ -902,6 +902,37 @@ $("btn-emergency")?.addEventListener("click", () =>
 );
 
 $("btn-refresh-status")?.addEventListener("click", refreshStatus);
+
+async function checkWebLogins() {
+  const badge = $("web-login-badge");
+  const status = $("web-login-status");
+  if (!invoke) return;
+  try {
+    const [cg, gm] = await Promise.all([
+      invoke("quiz_chatgpt_login").catch(() => ({ loggedIn: false })),
+      invoke("quiz_gemini_login").catch(() => ({ loggedIn: false })),
+    ]);
+    const cgOk = !!(cg && cg.loggedIn);
+    const gmOk = !!(gm && gm.loggedIn);
+    if (badge) {
+      badge.textContent = (cgOk && gmOk) ? "sẵn sàng" : (cgOk || gmOk) ? "1/2 ok" : "chưa đăng nhập";
+    }
+    if (status) {
+      status.textContent = `ChatGPT: ${cgOk ? "đã đăng nhập" : "chưa"} · Gemini: ${gmOk ? "đã đăng nhập" : "chưa"}`;
+    }
+  } catch (e) {
+    if (status) status.textContent = String(e);
+  }
+}
+
+$("btn-login-chatgpt")?.addEventListener("click", () =>
+  run("quiz_open_chatgpt").then(checkWebLogins)
+);
+$("btn-login-gemini")?.addEventListener("click", () =>
+  run("quiz_open_gemini").then(checkWebLogins)
+);
+$("btn-check-web-login")?.addEventListener("click", checkWebLogins);
+checkWebLogins();
 $("btn-min")?.addEventListener("click", () => win?.minimize());
 $("btn-close")?.addEventListener("click", () => win?.close());
 
